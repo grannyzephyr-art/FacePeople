@@ -1,0 +1,83 @@
+name: Build APK and web
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['**.zip', .github/workflows/build.yml]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Find and unzip the project
+        run: |
+          ZIP=$(git -c core.quotePath=false ls-files | grep -i 'friendcall[^/]*\.zip$' | while read -r f; do
+            echo "$(git log -1 --format=%ct -- "$f") $f"
+          done | sort -rn | head -n 1 | cut -d' ' -f2-)
+          if [ -z "$ZIP" ]; then
+            echo "::error::No friendcall zip in the repository. Upload friendcall.zip. Files found:"
+            git ls-files
+            exit 1
+          fi
+          echo "Using $ZIP"
+          unzip -q "$ZIP" -d project
+      - name: Set web address
+        run: sed -i "s#const WEB = '';#const WEB = 'https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/';#" project/app/src/main/assets/index.html
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the APK
+        run: |
+          set -o pipefail
+          gradle -p project assembleDebug 2>&1 | tee build.log
+      - name: SHOW ERROR
+        if: failure()
+        run: |
+          grep -A25 'What went wrong' build.log || tail -n 40 build.log
+          grep -E '^e:|error:' build.log || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FriendCall-apk
+          path: project/app/build/outputs/apk/debug/app-debug.apk
+
+  web:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Find and unzip the project
+        run: |
+          ZIP=$(git -c core.quotePath=false ls-files | grep -i 'friendcall[^/]*\.zip$' | while read -r f; do
+            echo "$(git log -1 --format=%ct -- "$f") $f"
+          done | sort -rn | head -n 1 | cut -d' ' -f2-)
+          if [ -z "$ZIP" ]; then
+            echo "::error::No friendcall zip in the repository. Upload friendcall.zip. Files found:"
+            git ls-files
+            exit 1
+          fi
+          echo "Using $ZIP"
+          unzip -q "$ZIP" -d project
+      - name: Set web address
+        run: sed -i "s#const WEB = '';#const WEB = 'https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/';#" project/app/src/main/assets/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: project/app/src/main/assets
+      - id: deploy
+        uses: actions/deploy-pages@v4
